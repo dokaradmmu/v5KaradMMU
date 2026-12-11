@@ -1,0 +1,28 @@
+import sys, os, glob, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pandas as pd
+from kmmu import runner, validate as V
+folder = sys.argv[1]; g = lambda p: sorted(glob.glob(os.path.join(folder, p)))
+base = dict(master=g("Office Master*.xlsx")[0], dtr=g("Delivery Transit*")[:2], dss_mtd=g("DSS 01*")[0], dss_day=g("DSS 28*")[0],
+            lb=g("LB*")[0], cod_mtd=g("COD 01*")[0], cod_day=g("COD 28*")[0], idc_dpr=g("IDC DPR*")[:2], idc_dss=g("IDC DSS*")[0])
+args = ("2026-11-01", "2026-11-28", "2026-11-28", "2026-11-30")
+def errs(f): return sorted({x.code for x in V.sort_findings(f) if x.level == "error"})
+def show(name, fs): print(f"{name:34s} errors={errs(fs)}")
+fs = runner.validate_daily(base, *args); print([ (x.code, x.detail[:70]) for x in fs if x.code.endswith(("GAP","DAY"))])
+show("baseline", fs)
+show("dss slots swapped", runner.validate_daily({**base, "dss_mtd": base["dss_day"], "dss_day": base["dss_mtd"]}, *args))
+show("same dss both slots", runner.validate_daily({**base, "dss_day": base["dss_mtd"]}, *args))
+show("dtr in dss slot", runner.validate_daily({**base, "dss_mtd": base["dtr"][0]}, *args))
+show("dtr part twice", runner.validate_daily({**base, "dtr": [base["dtr"][0]] * 2}, *args))
+d = pd.read_csv(base["dtr"][1]); d2 = os.path.join(tempfile.mkdtemp(), "agg.csv"); d.drop(columns=["receipt_date"]).to_csv(d2, index=False)
+show("aggregated dtr (no date)", runner.validate_daily({**base, "dtr": [base["dtr"][0], d2]}, *args))
+show("no dtr", runner.validate_daily({**base, "dtr": []}, *args))
+f = runner.validate_daily({**base, "cod_mtd": None, "cod_day": None, "lb": None, "idc_dpr": [], "idc_dss": None}, *args)
+show("optional files missing", f); print(" blank-flag:", runner.has_blank_inputs(f))
+show("day outside period", runner.validate_daily(base, "2026-11-01", "2026-11-28", "2026-12-02", "2026-11-30"))
+show("idc only", runner.validate_idc(dict(idc_dpr=base["idc_dpr"], idc_dss=base["idc_dss"]), *args))
+out = os.path.join(tempfile.mkdtemp(), "idc.xlsx"); runner.run_idc(dict(idc_dpr=base["idc_dpr"], idc_dss=base["idc_dss"]), *args, None, out)
+import openpyxl; print("idc workbook sheets:", openpyxl.load_workbook(out).sheetnames)
+out = os.path.join(tempfile.mkdtemp(), "nofiles.xlsx")
+runner.run_daily({**base, "cod_mtd": None, "cod_day": None, "lb": None, "idc_dpr": [], "idc_dss": None}, *args, None, out)
+print("daily without optional:", openpyxl.load_workbook(out).sheetnames[:4])
